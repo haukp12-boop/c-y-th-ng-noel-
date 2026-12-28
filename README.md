@@ -1,14 +1,13 @@
-# 🎄 Galaxy Christmas
+# 🖤 Một Mình Cô Đơn
 
-Website cây thông Giáng sinh tương tác với hiệu ứng Ngân Hà 3D, pháo hoa và điều khiển bằng cử chỉ bàn tay.
+Một góc nhỏ dành cho những cảm xúc, kỷ niệm và khoảnh khắc riêng.
 
-🌐 **Demo:** https://vuive25122026.netlify.app/
+🌐 **Demo:** https://motminhcodon.netlify.app/
 
-### ✨ Tính năng
-- Cây thông và hiệu ứng Ngân Hà 3D.
-- Điều khiển bằng cử chỉ tay.
-- Hiệu ứng trái tim, lời chúc và pháo hoa.
-- Album ảnh kỷ niệm.
-- Trình phát nhạc và tùy chỉnh giao diện.
+### ✨ Điểm nổi bật
+- Giao diện mang phong cách riêng.
+- Hiệu ứng hình ảnh và chuyển động.
+- Không gian cảm xúc, tối giản.
+- Trải nghiệm trực tiếp trên trình duyệt.
 
-**Made with ❤️ | Galaxy Christmas**
+**Made with ❤️ | Một Mình Cô Đơn**
