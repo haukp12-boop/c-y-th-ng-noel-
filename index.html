@@ -88,6 +88,49 @@ const SETTINGS = Object.freeze({
     .winter-code-scroll { animation: none; }
   }
 </style>
+<style>
+
+  /* Added controls: preserve the original Christmas scene and its proportions. */
+  .winter-code { opacity: 0; transition: opacity .35s ease; }
+  .stage.show-source .winter-code { opacity: 1; }
+  #extraControls {
+    position: fixed; z-index: 20; left: 50%; bottom: max(18px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center;
+    gap: 8px; width: min(94vw, 720px); pointer-events: none;
+    font: 600 12px/1.2 system-ui, sans-serif;
+  }
+  #extraControls button {
+    pointer-events: auto; appearance: none; border: 1px solid rgba(190,220,255,.35);
+    border-radius: 999px; padding: 10px 15px; color: #eaf4ff;
+    background: rgba(7,15,29,.72); backdrop-filter: blur(12px);
+    box-shadow: 0 4px 22px rgba(0,0,0,.22); cursor: pointer;
+    letter-spacing: .02em; transition: background .2s, border-color .2s, transform .2s;
+  }
+  #extraControls button:hover { background: rgba(35,62,91,.86); border-color: rgba(210,235,255,.7); }
+  #extraControls button:active { transform: scale(.97); }
+  #extraControls button.primary { background: rgba(112,151,190,.25); border-color: rgba(207,231,255,.58); }
+  #extraControls button:disabled { opacity: .5; cursor: wait; }
+  #recordStatus {
+    position: fixed; z-index: 21; left: 50%; bottom: max(68px, calc(env(safe-area-inset-bottom) + 64px));
+    transform: translateX(-50%); display: none; align-items: center; gap: 10px;
+    width: min(300px, 76vw); padding: 9px 12px; border-radius: 12px;
+    color: #eaf4ff; background: rgba(7,15,29,.78); backdrop-filter: blur(12px);
+    font: 11px/1.2 system-ui, sans-serif;
+  }
+  #recordStatus.active { display: flex; }
+  #recordStatus .rec-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #ff5b68; box-shadow: 0 0 10px #ff5b68; }
+  #recordTrack { height: 3px; flex: 1; overflow: hidden; border-radius: 9px; background: rgba(255,255,255,.16); }
+  #recordFill { display: block; width: 0; height: 100%; background: #d7eaff; }
+  @media (max-width: 560px) {
+    #extraControls { gap: 6px; bottom: max(12px, env(safe-area-inset-bottom)); }
+    #extraControls button { padding: 9px 11px; font-size: 11px; }
+    #recordStatus { bottom: max(64px, calc(env(safe-area-inset-bottom) + 58px)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #extraControls button, .winter-code { transition: none; }
+  }
+
+</style>
 </head>
 <body>
   <main class="stage" role="img" aria-label="A glowing five-pointed star bounces on a frozen lake and draws a Christmas tree beneath the aurora. Merry Christmas.">
@@ -2831,5 +2874,210 @@ if (qa !== null) {
 paint(elapsed);
 resume();
   </script>
+
+  <nav id="extraControls" aria-label="Điều khiển hoạt ảnh">
+    <button id="btnShowSource" type="button" aria-pressed="false">Mã nguồn</button>
+    <button id="btnReplayOld" type="button">Phát lại</button>
+    <button id="btnPauseOld" type="button">Tạm dừng</button>
+    <button id="btnHideUI" type="button">Ẩn giao diện</button>
+    <button id="btnRecordOld" class="primary" type="button">Xuất video 1080p</button>
+  </nav>
+  <div id="recordStatus" role="status" aria-live="polite">
+    <span class="rec-dot"></span><span id="recordLabel">Đang ghi</span>
+    <span id="recordClock">00:00 / 00:12</span>
+    <span id="recordTrack"><i id="recordFill"></i></span>
+  </div>
+  <script>
+  (() => {
+    'use strict';
+    const byId = (id) => document.getElementById(id);
+    const sourceButton = byId('btnShowSource');
+    const replayButton = byId('btnReplayOld');
+    const pauseButton = byId('btnPauseOld');
+    const hideButton = byId('btnHideUI');
+    const recordButton = byId('btnRecordOld');
+    const controls = byId('extraControls');
+    const status = byId('recordStatus');
+    const recordFill = byId('recordFill');
+    const recordClock = byId('recordClock');
+    const recordLabel = byId('recordLabel');
+    let uiHidden = false;
+    let recorder = null;
+    let recording = false;
+    let recordFrame = 0;
+    let recordStartedAt = 0;
+    let recordCanvas = null;
+    let recordContext = null;
+    let chunks = [];
+    const RECORD_SECONDS = 12;
+
+    function setPaused(paused) {
+      frozen = paused;
+      if (paused) {
+        if (pending) cancelAnimationFrame(pending);
+        pending = 0;
+        lastStamp = undefined;
+        pauseButton.textContent = 'Tiếp tục';
+      } else {
+        pauseButton.textContent = 'Tạm dừng';
+        resume();
+      }
+    }
+
+    sourceButton.addEventListener('click', () => {
+      const visible = stage.classList.toggle('show-source');
+      sourceButton.setAttribute('aria-pressed', String(visible));
+      sourceButton.classList.toggle('primary', visible);
+    });
+
+    replayButton.addEventListener('click', () => {
+      if (recording) return;
+      elapsed = 0;
+      paint(elapsed);
+      setPaused(false);
+    });
+
+    pauseButton.addEventListener('click', () => {
+      if (recording) return;
+      setPaused(!frozen);
+    });
+
+    hideButton.addEventListener('click', () => {
+      uiHidden = !uiHidden;
+      controls.style.display = uiHidden ? 'none' : 'flex';
+      if (!uiHidden) hideButton.textContent = 'Ẩn giao diện';
+    });
+
+    function chooseMime() {
+      if (!window.MediaRecorder) return '';
+      const choices = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+      return choices.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+    }
+
+    function drawComposite() {
+      if (!recording || !recordContext) return;
+      const w = recordCanvas.width, h = recordCanvas.height;
+      recordContext.setTransform(1, 0, 0, 1, 0, 0);
+      recordContext.globalCompositeOperation = 'source-over';
+      recordContext.fillStyle = '#000';
+      recordContext.fillRect(0, 0, w, h);
+      recordContext.drawImage(arctic, 0, 0, w, h);
+      recordContext.globalCompositeOperation = 'screen';
+      recordContext.drawImage(canvas, 0, 0, w, h);
+      recordContext.drawImage(accents, 0, 0, w, h);
+      recordContext.globalCompositeOperation = 'source-over';
+      const seconds = Math.min(RECORD_SECONDS, (performance.now() - recordStartedAt) / 1000);
+      const whole = Math.floor(seconds);
+      recordClock.textContent = `00:${String(whole).padStart(2, '0')} / 00:${String(RECORD_SECONDS).padStart(2, '0')}`;
+      recordFill.style.width = `${seconds / RECORD_SECONDS * 100}%`;
+      if (seconds >= RECORD_SECONDS) {
+        stopRecording();
+        return;
+      }
+      recordFrame = requestAnimationFrame(drawComposite);
+    }
+
+    function finishRecording() {
+      recording = false;
+      if (recordFrame) cancelAnimationFrame(recordFrame);
+      recordFrame = 0;
+      status.classList.remove('active');
+      recordButton.disabled = false;
+      recordButton.textContent = 'Xuất video 1080p';
+      pauseButton.disabled = false;
+      replayButton.disabled = false;
+      if (!chunks.length) return;
+      const mime = recorder && recorder.mimeType ? recorder.mimeType : 'video/webm';
+      const blob = new Blob(chunks, { type: mime });
+      chunks = [];
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cay-thong-noel-1080p-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      recordLabel.textContent = 'Đã xuất video';
+    }
+
+    function stopRecording() {
+      if (!recording) return;
+      recording = false;
+      if (recordFrame) cancelAnimationFrame(recordFrame);
+      recordFrame = 0;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    }
+
+    async function startRecording() {
+      if (recording) { stopRecording(); return; }
+      if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+        alert('Trình duyệt này chưa hỗ trợ xuất video. Hãy dùng Chrome hoặc Edge bản mới.');
+        return;
+      }
+      const mime = chooseMime();
+      if (!mime) {
+        alert('Trình duyệt không hỗ trợ định dạng video cần thiết để xuất.');
+        return;
+      }
+      try {
+        recordCanvas = document.createElement('canvas');
+        recordCanvas.width = 1920;
+        recordCanvas.height = 1080;
+        recordContext = recordCanvas.getContext('2d', { alpha: false });
+        if (!recordContext) throw new Error('Không tạo được canvas ghi hình.');
+        const stream = recordCanvas.captureStream(30);
+        recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12000000 });
+        chunks = [];
+        recorder.ondataavailable = (event) => { if (event.data && event.data.size) chunks.push(event.data); };
+        recorder.onerror = () => {
+          recording = false;
+          status.classList.remove('active');
+          recordButton.disabled = false;
+          recordButton.textContent = 'Xuất video 1080p';
+          alert('Có lỗi khi ghi video. Hãy thử lại bằng Chrome hoặc Edge.');
+        };
+        recorder.onstop = finishRecording;
+        elapsed = 0;
+        paint(elapsed);
+        setPaused(false);
+        recording = true;
+        recordStartedAt = performance.now();
+        recordLabel.textContent = 'Đang ghi';
+        recordClock.textContent = '00:00 / 00:12';
+        recordFill.style.width = '0%';
+        status.classList.add('active');
+        recordButton.disabled = false;
+        recordButton.textContent = 'Dừng ghi';
+        pauseButton.disabled = true;
+        replayButton.disabled = true;
+        recorder.start(250);
+        recordFrame = requestAnimationFrame(drawComposite);
+      } catch (error) {
+        recording = false;
+        status.classList.remove('active');
+        recordButton.disabled = false;
+        recordButton.textContent = 'Xuất video 1080p';
+        pauseButton.disabled = false;
+        replayButton.disabled = false;
+        alert(`Không thể bắt đầu ghi video: ${error.message || error}`);
+      }
+    }
+
+    recordButton.addEventListener('click', startRecording);
+
+    window.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const key = event.key.toLowerCase();
+      if (key === 'c') sourceButton.click();
+      else if (key === 'h') hideButton.click();
+      else if (key === 'r') replayButton.click();
+      else if (event.code === 'Space') { event.preventDefault(); pauseButton.click(); }
+    });
+  })();
+  </script>
+
 </body>
 </html>
