@@ -1,8 +1,6 @@
 # 🖤 Một Mình Cô Đơn
 
-Một góc nhỏ dành cho những cảm xúc, kỷ niệm và khoảnh khắc riêng.
-
-🌐 **Demo:** https://motminhcodon.netlify.app/
+Một góc nhỏ dành cho những cảm xúc, kỷ niệm và khoảnh khắc riêng
 
 ### ✨ Điểm nổi bật
 - Giao diện mang phong cách riêng.
